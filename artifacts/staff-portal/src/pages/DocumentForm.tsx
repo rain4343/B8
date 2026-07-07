@@ -3,7 +3,10 @@ import { useRoute, useLocation, Link } from "wouter";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
-import { ArrowRight, Save, FileText, Hash, Calendar, Upload, Paperclip } from "lucide-react";
+import {
+  ArrowRight, Save, FileText, Hash, Calendar,
+  Upload, Paperclip, CheckCircle2, X,
+} from "lucide-react";
 import {
   useGetDocument,
   getGetDocumentQueryKey,
@@ -16,14 +19,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
 
 const ku: React.CSSProperties = { fontFamily: "'Noto Kufi Arabic', sans-serif" };
 
 const statusOptions = ["نوێ", "لە پێداچوونەوەدایە", "پەسەندکراوە", "ڕەتکراوەتەوە", "کۆتاییهاتووە"];
 
-// ── Schemas ───────────────────────────────────────────────────
 const ALLOWED_MIME_TYPES = [
   "application/pdf",
   "application/msword",
@@ -56,6 +58,12 @@ const editSchema = z.object({
 type CreateFormValues = z.infer<typeof createSchema>;
 type EditFormValues = z.infer<typeof editSchema>;
 
+function formatBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export default function DocumentForm() {
   const [matchNew] = useRoute("/documents/new");
   const [, editParams] = useRoute("/documents/:id/edit");
@@ -64,7 +72,7 @@ export default function DocumentForm() {
   const [, setLocation] = useLocation();
   const { toast } = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [fileName, setFileName] = React.useState<string>("");
+  const [selectedFile, setSelectedFile] = React.useState<File | null>(null);
 
   const { data: document, isLoading: loadingDoc } = useGetDocument(documentId as number, {
     query: { enabled: !!documentId, queryKey: getGetDocumentQueryKey(documentId as number) },
@@ -98,7 +106,6 @@ export default function DocumentForm() {
     },
   });
 
-  // ── Create form ───────────────────────────────────────────
   const createForm = useForm<CreateFormValues>({
     resolver: zodResolver(createSchema),
     defaultValues: {
@@ -109,14 +116,12 @@ export default function DocumentForm() {
     },
   });
 
-  // Auto-fill document number once we get the suggestion
   React.useEffect(() => {
     if (isNew && nextNumberData?.next_number && !createForm.getValues("document_number")) {
       createForm.setValue("document_number", nextNumberData.next_number);
     }
   }, [isNew, nextNumberData, createForm]);
 
-  // ── Edit form ─────────────────────────────────────────────
   const editForm = useForm<EditFormValues>({
     resolver: zodResolver(editSchema),
     defaultValues: {
@@ -150,10 +155,7 @@ export default function DocumentForm() {
   const onEditSubmit = (values: EditFormValues) => {
     updateMutation.mutate({
       id: documentId as number,
-      data: {
-        ...values,
-        document_date: new Date(values.document_date) as any,
-      },
+      data: { ...values, document_date: new Date(values.document_date) as any },
     });
   };
 
@@ -162,12 +164,12 @@ export default function DocumentForm() {
   if (!isNew && loadingDoc) {
     return (
       <div className="flex items-center justify-center min-h-[400px]">
-        <div className="w-6 h-6 rounded-full border-2 border-blue-500 border-t-transparent animate-spin" />
+        <div className="h-8 w-8 rounded-full border-2 border-violet-500 border-t-transparent animate-spin" />
       </div>
     );
   }
 
-  // ── Shared field renderers ────────────────────────────────
+  // ── Shared field renderers ─────────────────────────────────
   function DocNumberField({ control }: { control: any }) {
     return (
       <FormField
@@ -175,11 +177,11 @@ export default function DocumentForm() {
         name="document_number"
         render={({ field }) => (
           <FormItem>
-            <FormLabel className="flex items-center gap-1.5" style={ku}>
-              <Hash className="h-3.5 w-3.5" /> ژمارەی نوسراو
+            <FormLabel className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide" style={ku}>
+              <Hash className="h-3 w-3" /> ژمارەی نوسراو
             </FormLabel>
             <FormControl>
-              <Input className="text-right" style={ku} {...field} />
+              <Input className="text-right rounded-xl h-10 bg-background border-border/70" style={ku} {...field} />
             </FormControl>
             <FormMessage />
           </FormItem>
@@ -195,11 +197,11 @@ export default function DocumentForm() {
         name="document_date"
         render={({ field }) => (
           <FormItem>
-            <FormLabel className="flex items-center gap-1.5" style={ku}>
-              <Calendar className="h-3.5 w-3.5" /> بەروار
+            <FormLabel className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide" style={ku}>
+              <Calendar className="h-3 w-3" /> بەروار
             </FormLabel>
             <FormControl>
-              <Input type="date" className="text-right" style={ku} {...field} />
+              <Input type="date" className="text-right rounded-xl h-10 bg-background border-border/70" style={ku} {...field} />
             </FormControl>
             <FormMessage />
           </FormItem>
@@ -215,11 +217,11 @@ export default function DocumentForm() {
         name="subject"
         render={({ field }) => (
           <FormItem className="sm:col-span-2">
-            <FormLabel className="flex items-center gap-1.5" style={ku}>
-              <FileText className="h-3.5 w-3.5" /> بابەت
+            <FormLabel className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide" style={ku}>
+              <FileText className="h-3 w-3" /> بابەت
             </FormLabel>
             <FormControl>
-              <Input className="text-right" style={ku} {...field} />
+              <Input className="text-right rounded-xl h-10 bg-background border-border/70" style={ku} {...field} />
             </FormControl>
             <FormMessage />
           </FormItem>
@@ -235,18 +237,16 @@ export default function DocumentForm() {
         name="current_status"
         render={({ field }) => (
           <FormItem>
-            <FormLabel style={ku}>دۆخ</FormLabel>
+            <FormLabel className="text-xs font-semibold text-muted-foreground uppercase tracking-wide" style={ku}>دۆخ</FormLabel>
             <Select onValueChange={field.onChange} value={field.value}>
               <FormControl>
-                <SelectTrigger style={ku}>
+                <SelectTrigger className="rounded-xl h-10 bg-background border-border/70" style={ku}>
                   <SelectValue placeholder="دۆخ هەڵبژێرە" />
                 </SelectTrigger>
               </FormControl>
               <SelectContent style={ku}>
                 {statusOptions.map((s) => (
-                  <SelectItem key={s} value={s}>
-                    {s}
-                  </SelectItem>
+                  <SelectItem key={s} value={s}>{s}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
@@ -260,46 +260,47 @@ export default function DocumentForm() {
   // ── Create mode ───────────────────────────────────────────
   if (isNew) {
     return (
-      <div className="max-w-2xl mx-auto px-4 py-8 space-y-6" dir="rtl">
+      <div className="max-w-2xl mx-auto px-4 py-8 space-y-6" dir="rtl" style={ku}>
         <div className="flex items-center gap-3">
-          <Button variant="ghost" size="icon" asChild>
+          <Button variant="ghost" size="icon" asChild className="rounded-xl h-9 w-9">
             <Link href="/documents">
               <ArrowRight className="h-4 w-4" />
             </Link>
           </Button>
           <div>
-            <h1 className="text-2xl font-bold" style={ku}>نوسراوی نوێ</h1>
-            <p className="text-sm text-muted-foreground" style={ku}>زانیاریەکان پڕبکەوە</p>
+            <h1 className="text-2xl font-bold">نوسراوی نوێ</h1>
+            <p className="text-sm text-muted-foreground mt-0.5">زانیاریەکان پڕبکەوە بۆ زیادکردنی نوسراوی نوێ</p>
           </div>
         </div>
 
         <Form {...createForm}>
-          <form onSubmit={createForm.handleSubmit(onCreateSubmit)} className="space-y-6">
-            <Card>
-              <CardHeader>
-                <CardTitle style={ku}>زانیاری نوسراو</CardTitle>
-                <CardDescription style={ku}>زانیاری سەرەکی نوسراوەکە</CardDescription>
+          <form onSubmit={createForm.handleSubmit(onCreateSubmit)} className="space-y-5">
+            <Card className="rounded-2xl shadow-sm border-border/70">
+              <CardHeader className="pb-4">
+                <CardTitle className="text-base flex items-center gap-2" style={ku}>
+                  <div className="rounded-lg bg-violet-500/10 p-1.5">
+                    <FileText className="h-4 w-4 text-violet-600" />
+                  </div>
+                  زانیاری نوسراو
+                </CardTitle>
               </CardHeader>
-              <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                 <DocNumberField control={createForm.control} />
                 <DocDateField control={createForm.control} />
                 <SubjectField control={createForm.control} />
                 <StatusField control={createForm.control} />
 
-                {/* Attachment upload */}
+                {/* Upload zone */}
                 <FormField
                   control={createForm.control}
                   name="attachment"
                   render={({ field: { onChange } }) => (
                     <FormItem className="sm:col-span-2">
-                      <FormLabel className="flex items-center gap-1.5" style={ku}>
-                        <Paperclip className="h-3.5 w-3.5" /> هاوپێچ
+                      <FormLabel className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide" style={ku}>
+                        <Paperclip className="h-3 w-3" /> هاوپێچ
                       </FormLabel>
                       <FormControl>
-                        <div
-                          className="border-2 border-dashed border-border rounded-lg p-4 text-center cursor-pointer hover:border-blue-400 hover:bg-blue-50/5 transition-colors"
-                          onClick={() => fileInputRef.current?.click()}
-                        >
+                        <div>
                           <input
                             ref={fileInputRef}
                             type="file"
@@ -307,27 +308,46 @@ export default function DocumentForm() {
                             className="hidden"
                             onChange={(e) => {
                               const file = e.target.files?.[0];
-                              if (file) {
-                                onChange(file);
-                                setFileName(file.name);
-                              }
+                              if (file) { onChange(file); setSelectedFile(file); }
                             }}
                           />
-                          {fileName ? (
-                            <div className="flex items-center justify-center gap-2 text-sm text-green-600">
-                              <Paperclip className="h-4 w-4" />
-                              <span style={ku}>{fileName}</span>
+                          {selectedFile ? (
+                            <div className="flex items-center gap-3 rounded-2xl border border-emerald-500/30 bg-emerald-500/5 px-4 py-3.5">
+                              <div className="rounded-xl bg-emerald-500/10 p-2 shrink-0">
+                                <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+                              </div>
+                              <div className="flex-1 min-w-0 text-right">
+                                <p className="text-sm font-semibold text-emerald-700 truncate">{selectedFile.name}</p>
+                                <p className="text-xs text-muted-foreground mt-0.5">{formatBytes(selectedFile.size)}</p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => { setSelectedFile(null); onChange(undefined); if (fileInputRef.current) fileInputRef.current.value = ""; }}
+                                className="rounded-lg p-1.5 text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors shrink-0"
+                              >
+                                <X className="h-4 w-4" />
+                              </button>
                             </div>
                           ) : (
-                            <div className="space-y-1">
-                              <Upload className="h-6 w-6 mx-auto text-muted-foreground" />
-                              <p className="text-sm text-muted-foreground" style={ku}>
-                                کلیک بکە بۆ هەڵبژاردنی هاوپێچ
-                              </p>
-                              <p className="text-xs text-muted-foreground" style={ku}>
-                                PDF، Word (.doc/.docx)، وێنە (.jpg/.png) — زۆرترین قەبارە: ٢٠ مێگابایت
-                              </p>
-                            </div>
+                            <button
+                              type="button"
+                              onClick={() => fileInputRef.current?.click()}
+                              className="w-full rounded-2xl border-2 border-dashed border-border hover:border-violet-400 hover:bg-violet-500/5 transition-all duration-200 py-8 px-4 text-center group"
+                            >
+                              <div className="flex flex-col items-center gap-2.5">
+                                <div className="rounded-2xl bg-muted p-3 group-hover:bg-violet-500/10 transition-colors">
+                                  <Upload className="h-6 w-6 text-muted-foreground group-hover:text-violet-600 transition-colors" />
+                                </div>
+                                <div>
+                                  <p className="text-sm font-semibold text-foreground" style={ku}>
+                                    کلیک بکە بۆ هەڵبژاردنی هاوپێچ
+                                  </p>
+                                  <p className="text-xs text-muted-foreground mt-1" style={ku}>
+                                    PDF، Word (.doc/.docx)، وێنە (.jpg/.png) — زۆرترین قەبارە: ٢٠ مێگابایت
+                                  </p>
+                                </div>
+                              </div>
+                            </button>
                           )}
                         </div>
                       </FormControl>
@@ -338,18 +358,26 @@ export default function DocumentForm() {
               </CardContent>
             </Card>
 
-            <div className="flex justify-start gap-4 pb-12">
-              <Button type="submit" disabled={isPending} className="min-w-[120px]" style={ku}>
+            <div className="flex justify-start gap-3 pb-12">
+              <Button
+                type="submit"
+                disabled={isPending}
+                className="min-w-[130px] rounded-xl bg-violet-600 hover:bg-violet-700 h-10"
+                style={ku}
+              >
                 {isPending ? (
-                  "چاوەڕێ بکە..."
+                  <span className="flex items-center gap-2">
+                    <div className="h-3.5 w-3.5 rounded-full border-2 border-white border-t-transparent animate-spin" />
+                    چاوەڕێ بکە...
+                  </span>
                 ) : (
-                  <>
-                    <Save className="h-4 w-4 ml-2" />
+                  <span className="flex items-center gap-2">
+                    <Save className="h-4 w-4" />
                     پاشەکەوتکردن
-                  </>
+                  </span>
                 )}
               </Button>
-              <Button type="button" variant="outline" asChild style={ku}>
+              <Button type="button" variant="outline" asChild className="rounded-xl h-10 border-border/70" style={ku}>
                 <Link href="/documents">پاشگەزبوونەوە</Link>
               </Button>
             </div>
@@ -361,43 +389,47 @@ export default function DocumentForm() {
 
   // ── Edit mode ─────────────────────────────────────────────
   return (
-    <div className="max-w-2xl mx-auto px-4 py-8 space-y-6" dir="rtl">
+    <div className="max-w-2xl mx-auto px-4 py-8 space-y-6" dir="rtl" style={ku}>
       <div className="flex items-center gap-3">
-        <Button variant="ghost" size="icon" asChild>
+        <Button variant="ghost" size="icon" asChild className="rounded-xl h-9 w-9">
           <Link href={`/documents/${documentId}`}>
             <ArrowRight className="h-4 w-4" />
           </Link>
         </Button>
         <div>
-          <h1 className="text-2xl font-bold" style={ku}>دەستکاریکردنی نوسراو</h1>
-          <p className="text-sm text-muted-foreground" style={ku}>
-            {document?.document_number}
-          </p>
+          <h1 className="text-2xl font-bold">دەستکاریکردنی نوسراو</h1>
+          <p className="text-sm text-muted-foreground mt-0.5">{document?.document_number}</p>
         </div>
       </div>
 
       <Form {...editForm}>
-        <form onSubmit={editForm.handleSubmit(onEditSubmit)} className="space-y-6">
-          <Card>
-            <CardHeader>
-              <CardTitle style={ku}>زانیاری نوسراو</CardTitle>
-              <CardDescription style={ku}>زانیاری سەرەکی نوسراوەکە دەستکاری بکە</CardDescription>
+        <form onSubmit={editForm.handleSubmit(onEditSubmit)} className="space-y-5">
+          <Card className="rounded-2xl shadow-sm border-border/70">
+            <CardHeader className="pb-4">
+              <CardTitle className="text-base flex items-center gap-2" style={ku}>
+                <div className="rounded-lg bg-violet-500/10 p-1.5">
+                  <FileText className="h-4 w-4 text-violet-600" />
+                </div>
+                زانیاری نوسراو
+              </CardTitle>
             </CardHeader>
-            <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-5">
               <DocNumberField control={editForm.control} />
               <DocDateField control={editForm.control} />
               <SubjectField control={editForm.control} />
               <StatusField control={editForm.control} />
 
               {document?.file_path && (
-                <div className="sm:col-span-2 flex items-center gap-2 text-sm text-muted-foreground bg-muted/40 rounded-md px-3 py-2">
-                  <Paperclip className="h-4 w-4 shrink-0" />
-                  <span style={ku}>فایلی هاوپێچکراو: </span>
+                <div className="sm:col-span-2 flex items-center gap-3 rounded-xl border border-border/60 bg-muted/30 px-4 py-3">
+                  <div className="rounded-lg bg-muted p-1.5 shrink-0">
+                    <Paperclip className="h-4 w-4 text-muted-foreground" />
+                  </div>
+                  <span className="text-sm text-muted-foreground" style={ku}>فایلی هاوپێچکراو:</span>
                   <a
                     href={`/api/documents/uploads/${document.file_path}`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-blue-500 hover:underline truncate"
+                    className="text-sm text-violet-600 hover:text-violet-700 hover:underline underline-offset-2 truncate font-medium"
                     style={ku}
                   >
                     بینینی فایل
@@ -407,18 +439,26 @@ export default function DocumentForm() {
             </CardContent>
           </Card>
 
-          <div className="flex justify-start gap-4 pb-12">
-            <Button type="submit" disabled={isPending} className="min-w-[120px]" style={ku}>
+          <div className="flex justify-start gap-3 pb-12">
+            <Button
+              type="submit"
+              disabled={isPending}
+              className="min-w-[130px] rounded-xl bg-violet-600 hover:bg-violet-700 h-10"
+              style={ku}
+            >
               {isPending ? (
-                "چاوەڕێ بکە..."
+                <span className="flex items-center gap-2">
+                  <div className="h-3.5 w-3.5 rounded-full border-2 border-white border-t-transparent animate-spin" />
+                  چاوەڕێ بکە...
+                </span>
               ) : (
-                <>
-                  <Save className="h-4 w-4 ml-2" />
+                <span className="flex items-center gap-2">
+                  <Save className="h-4 w-4" />
                   پاشەکەوتکردن
-                </>
+                </span>
               )}
             </Button>
-            <Button type="button" variant="outline" asChild style={ku}>
+            <Button type="button" variant="outline" asChild className="rounded-xl h-10 border-border/70" style={ku}>
               <Link href={`/documents/${documentId}`}>پاشگەزبوونەوە</Link>
             </Button>
           </div>
