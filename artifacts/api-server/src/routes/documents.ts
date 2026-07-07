@@ -62,20 +62,30 @@ const upload = multer({
 
 // ── PDF stamp helper ──────────────────────────────────────────
 
-const FONT_PATH = path.join(process.cwd(), "fonts", "NotoNaskhArabic-Regular.ttf");
-let _cachedFontBytes: Buffer | null = null;
+const FONT_PATH_REGULAR = path.join(process.cwd(), "fonts", "NotoNaskhArabic-Regular.ttf");
+const FONT_PATH_BOLD    = path.join(process.cwd(), "fonts", "NotoNaskhArabic-Bold.ttf");
+let _cachedRegular: Buffer | null = null;
+let _cachedBold: Buffer | null = null;
 
-async function getArabicFontBytes(): Promise<Buffer> {
-  if (!_cachedFontBytes) {
-    _cachedFontBytes = await fs.promises.readFile(FONT_PATH);
+async function getArabicFontBytes(bold = false): Promise<Buffer> {
+  if (bold) {
+    if (!_cachedBold) _cachedBold = await fs.promises.readFile(FONT_PATH_BOLD);
+    return _cachedBold;
   }
-  return _cachedFontBytes;
+  if (!_cachedRegular) _cachedRegular = await fs.promises.readFile(FONT_PATH_REGULAR);
+  return _cachedRegular;
+}
+
+/** Convert western digits 0-9 to Kurdish/Arabic-Indic numerals ٠-٩ */
+function toKurdishNumerals(s: string): string {
+  return s.replace(/[0-9]/g, (d) => "٠١٢٣٤٥٦٧٨٩"[parseInt(d)]);
 }
 
 /**
- * Embeds the forwarding note, date, and signature onto the last page of the PDF.
- * Design: clean and minimal — plain text only, no borders or boxes.
- * Signature: large and prominent on the left side of the page.
+ * Appends a new dedicated stamp page to the PDF and draws the forwarding
+ * note, date, and signature on it.  Using a fresh page guarantees the stamp
+ * never overlaps any existing document content.
+ * Text is bold and green; date uses Kurdish (Arabic-Indic) numerals.
  */
 async function embedForwardStamp(opts: {
   pdfAbsPath: string;
@@ -89,10 +99,15 @@ async function embedForwardStamp(opts: {
   const pdfDoc = await PDFDocument.load(pdfBytes);
   pdfDoc.registerFontkit(fontkit);
 
-  const fontBytes = await getArabicFontBytes();
-  const arabicFont = await pdfDoc.embedFont(fontBytes);
+  // ── Embed bold font (fallback to regular if bold file is missing) ─────
+  let boldFont: Awaited<ReturnType<typeof pdfDoc.embedFont>>;
+  try {
+    boldFont = await pdfDoc.embedFont(await getArabicFontBytes(true));
+  } catch {
+    boldFont = await pdfDoc.embedFont(await getArabicFontBytes(false));
+  }
 
-  // Load signature image — large and prominent
+  // ── Signature image ───────────────────────────────────────────────────
   let sigImage: Awaited<ReturnType<typeof pdfDoc.embedPng>> | null = null;
   let sigDrawW = 0;
   let sigDrawH = 0;
@@ -103,85 +118,94 @@ async function embedForwardStamp(opts: {
       ? await pdfDoc.embedPng(sigBytes)
       : await pdfDoc.embedJpg(sigBytes);
     const { width: iw, height: ih } = sigImage.size();
-    // Large signature: up to 220 × 130 pt
     const scale = Math.min(220 / iw, 130 / ih);
     sigDrawW = iw * scale;
     sigDrawH = ih * scale;
   }
 
-  const pages = pdfDoc.getPages();
-  const lastPage = pages[pages.length - 1];
+  // ── Add a new blank page (same size as the last existing page) ────────
+  const srcPages = pdfDoc.getPages();
+  const { width: pageW, height: pageH } = srcPages[srcPages.length - 1].getSize();
+  const stampPage = pdfDoc.addPage([pageW, pageH]);
 
-  const FS = 10;
-  const LINE_H = 14;
-  const LEFT_X = 30;
-  const BOTTOM_MARGIN = 30;
-  const textColor = rgb(0.08, 0.08, 0.12);
+  // ── Layout constants ──────────────────────────────────────────────────
+  const FS     = 13;                          // font size (slightly larger for readability)
+  const LINE_H = 20;                          // line height
+  const MARGIN = 40;                          // page margin
+  const WRAP_W = pageW - MARGIN * 2;          // max text width (full usable width)
+  const GREEN  = rgb(0.02, 0.50, 0.12);
 
-  // Format date as YYYY/MM/DD
+  // ── Kurdish date string ───────────────────────────────────────────────
   const d = date;
-  const dateStr = `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`;
+  const dateStr = toKurdishNumerals(
+    `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`
+  );
 
-  // Layout from bottom of left side, stacking upward:
-  //   BOTTOM_MARGIN  → date baseline
-  //   + LINE_H       → note text baseline (if notes)
-  //   + gap          → bottom of signature
-  //   + sigDrawH     → top of signature
-
-  let curY = BOTTOM_MARGIN;
-
-  // Date — always present
-  lastPage.drawText(dateStr, {
-    x: LEFT_X,
-    y: curY,
-    font: arabicFont,
-    size: FS,
-    color: textColor,
-  });
-  curY += LINE_H;
-
-  // Note text — only the raw note, no label prefix
+  // ── Wrap notes into lines (with hard-clip for very long single tokens) ─
+  const MAX_LINES = 10;
+  const noteLines: string[] = [];
   if (notes && notes.trim()) {
-    // Wrap long notes across up to 3 lines (~45 chars each)
     const words = notes.trim().split(/\s+/);
-    const lines: string[] = [];
     let current = "";
-    for (const word of words) {
-      const candidate = current ? `${current} ${word}` : word;
-      if (arabicFont.widthOfTextAtSize(candidate, FS) > 230) {
-        if (current) lines.push(current);
-        current = word;
-        if (lines.length >= 2) break; // cap at 3 lines total
+    outer: for (const word of words) {
+      // If a single word is wider than WRAP_W, clip it with "…"
+      let safeWord = word;
+      while (boldFont.widthOfTextAtSize(safeWord, FS) > WRAP_W && safeWord.length > 1) {
+        safeWord = safeWord.slice(0, -1);
+      }
+      if (safeWord !== word) safeWord += "…";
+
+      const candidate = current ? `${current} ${safeWord}` : safeWord;
+      if (boldFont.widthOfTextAtSize(candidate, FS) > WRAP_W) {
+        if (current) {
+          noteLines.push(current);
+          if (noteLines.length >= MAX_LINES) break outer;
+        }
+        current = safeWord;
       } else {
         current = candidate;
       }
     }
-    if (current) lines.push(current);
-
-    // Draw lines bottom-to-top (so first line is closest to date)
-    for (let i = lines.length - 1; i >= 0; i--) {
-      lastPage.drawText(lines[i], {
-        x: LEFT_X,
-        y: curY + (lines.length - 1 - i) * LINE_H,
-        font: arabicFont,
-        size: FS,
-        color: textColor,
-      });
-    }
-    curY += lines.length * LINE_H + 6;
-  } else {
-    curY += 6;
+    if (current && noteLines.length < MAX_LINES) noteLines.push(current);
   }
 
-  // Signature — large, left side, above the text
+  // ── Draw content top-down from upper margin ───────────────────────────
+  let curY = pageH - MARGIN;
+
+  // Signature at the top-left, large and prominent
   if (sigImage) {
-    lastPage.drawImage(sigImage, {
-      x: LEFT_X,
-      y: curY,
+    stampPage.drawImage(sigImage, {
+      x: MARGIN,
+      y: curY - sigDrawH,
       width: sigDrawW,
       height: sigDrawH,
     });
+    curY -= sigDrawH + 14;
   }
+
+  // Note lines
+  for (const line of noteLines) {
+    stampPage.drawText(line, {
+      x: MARGIN,
+      y: curY - FS,   // y is baseline in pdf-lib
+      font: boldFont,
+      size: FS,
+      color: GREEN,
+    });
+    curY -= LINE_H;
+  }
+
+  // Gap between notes and date
+  curY -= 6;
+
+  // Date
+  stampPage.drawText(dateStr, {
+    x: MARGIN,
+    y: curY - FS,
+    font: boldFont,
+    size: FS,
+    color: GREEN,
+  });
 
   return pdfDoc.save();
 }
