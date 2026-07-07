@@ -14,6 +14,8 @@ import {
   AlertTriangle,
   RefreshCw,
   Upload,
+  Stamp,
+  Info,
 } from "lucide-react";
 import {
   useGetDocument,
@@ -333,16 +335,38 @@ export default function DocumentDetail() {
                 />
               </div>
 
+              {/* Stamp info notice */}
+              {selectedDept && (
+                <div
+                  className="flex items-start gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2.5 text-xs text-blue-700"
+                  style={ku}
+                >
+                  <Stamp className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                  <span>
+                    کاتێک ئاڕاستەی بەش دەکەیت، هامشێکی فەرمی و ئیمزای ئەلیکترۆنیت بە شێوەیەکی ئۆتۆماتیکی دەخرێتە سەر ڕوکاری فایلی PDF ەکە.
+                  </span>
+                </div>
+              )}
+
               {/* Actions */}
               <div className="flex gap-2 justify-end">
                 {/* Route to department */}
                 <Button
                   onClick={routeToDepartment}
                   disabled={isPending || !selectedDept}
-                  className="flex items-center gap-2"
+                  className="flex items-center gap-2 min-w-[110px]"
                 >
-                  <Send className="h-4 w-4" />
-                  ئاڕاستەکردن
+                  {forwardDocMutation.isPending ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      دەخرێتە سەر PDF...
+                    </>
+                  ) : (
+                    <>
+                      <Send className="h-4 w-4" />
+                      ئاڕاستەکردن
+                    </>
+                  )}
                 </Button>
                 {/* Plain note (no department required) */}
                 <Button
@@ -351,7 +375,11 @@ export default function DocumentDetail() {
                   disabled={isPending || !note.trim()}
                   className="flex items-center gap-2"
                 >
-                  <Plus className="h-4 w-4" />
+                  {createLogMutation.isPending ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Plus className="h-4 w-4" />
+                  )}
                   تێبینی
                 </Button>
               </div>

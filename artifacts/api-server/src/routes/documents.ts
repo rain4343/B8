@@ -3,7 +3,8 @@ import { eq, ilike, and, desc, type SQL } from "drizzle-orm";
 import multer from "multer";
 import path from "path";
 import fs from "fs";
-import { PDFDocument } from "pdf-lib";
+import { PDFDocument, rgb } from "pdf-lib";
+import fontkit from "@pdf-lib/fontkit";
 import { db, documentsTable, documentLogsTable, usersTable, departmentsTable } from "@workspace/db";
 import {
   UpdateDocumentBody,
@@ -58,6 +59,220 @@ const upload = multer({
   },
 });
 
+
+// ── PDF stamp helper ──────────────────────────────────────────
+
+const FONT_PATH = path.join(process.cwd(), "fonts", "NotoNaskhArabic-Regular.ttf");
+let _cachedFontBytes: Buffer | null = null;
+
+async function getArabicFontBytes(): Promise<Buffer> {
+  if (!_cachedFontBytes) {
+    _cachedFontBytes = await fs.promises.readFile(FONT_PATH);
+  }
+  return _cachedFontBytes;
+}
+
+/**
+ * Embeds an official forwarding stamp (and optionally the user's signature)
+ * onto the last page of the PDF and returns the modified bytes.
+ */
+async function embedForwardStamp(opts: {
+  pdfAbsPath: string;
+  departmentName: string;
+  userName: string;
+  notes: string | null;
+  sigAbsPath: string | null;
+  date: Date;
+}): Promise<Uint8Array> {
+  const { pdfAbsPath, departmentName, userName, notes, sigAbsPath, date } = opts;
+
+  const pdfBytes = await fs.promises.readFile(pdfAbsPath);
+  const pdfDoc = await PDFDocument.load(pdfBytes);
+  pdfDoc.registerFontkit(fontkit);
+
+  const fontBytes = await getArabicFontBytes();
+  const arabicFont = await pdfDoc.embedFont(fontBytes);
+
+  // Load signature image if available
+  let sigImage: Awaited<ReturnType<typeof pdfDoc.embedPng>> | null = null;
+  let sigDrawW = 0;
+  let sigDrawH = 0;
+  if (sigAbsPath && fs.existsSync(sigAbsPath)) {
+    const sigBytes = await fs.promises.readFile(sigAbsPath);
+    const ext = path.extname(sigAbsPath).toLowerCase();
+    sigImage = ext === ".png"
+      ? await pdfDoc.embedPng(sigBytes)
+      : await pdfDoc.embedJpg(sigBytes);
+    const { width: iw, height: ih } = sigImage.size();
+    const scale = Math.min(160 / iw, 48 / ih);
+    sigDrawW = iw * scale;
+    sigDrawH = ih * scale;
+  }
+
+  const pages = pdfDoc.getPages();
+  const lastPage = pages[pages.length - 1];
+  const { width } = lastPage.getSize();
+
+  // ── Layout constants ──
+  const STAMP_W = 210;
+  const PAD = 9;
+  const HEADER_H = 23;
+  const LINE_H = 13.5;
+  const FS_HEADER = 9.5;
+  const FS_DEPT = 10.5;
+  const FS_META = 8.5;
+
+  // Calculate stamp height dynamically
+  let bodyH = PAD;
+  bodyH += LINE_H;          // dept name
+  bodyH += PAD * 0.6 + 1;  // thin separator
+  bodyH += PAD * 0.6;
+  bodyH += LINE_H;          // user name
+  bodyH += LINE_H;          // date
+  if (notes) bodyH += LINE_H; // notes line
+  if (sigImage) bodyH += sigDrawH + PAD; // signature block
+  bodyH += PAD;             // bottom padding
+
+  const STAMP_H = HEADER_H + bodyH;
+
+  // Position: bottom-right (right side for RTL documents)
+  const stampX = width - STAMP_W - 28;
+  const stampY = 28;
+
+  // ── Colours ──
+  const blue = rgb(0.11, 0.33, 0.62);
+  const lightBg = rgb(0.95, 0.97, 1.0);
+  const white = rgb(1, 1, 1);
+  const deptColor = rgb(0.08, 0.26, 0.52);
+  const metaColor = rgb(0.38, 0.38, 0.45);
+  const sepColor = rgb(0.60, 0.74, 0.90);
+
+  // ── Draw outer border (thin double-line effect) ──
+  lastPage.drawRectangle({
+    x: stampX - 2, y: stampY - 2,
+    width: STAMP_W + 4, height: STAMP_H + 4,
+    color: rgb(0.80, 0.88, 0.97),
+    borderWidth: 0,
+  });
+  // Main box
+  lastPage.drawRectangle({
+    x: stampX, y: stampY,
+    width: STAMP_W, height: STAMP_H,
+    color: lightBg,
+    borderColor: blue,
+    borderWidth: 1.5,
+  });
+
+  // ── Header bar ──
+  lastPage.drawRectangle({
+    x: stampX, y: stampY + STAMP_H - HEADER_H,
+    width: STAMP_W, height: HEADER_H,
+    color: blue,
+  });
+
+  // Small decorative accent dots in header
+  const dotY = stampY + STAMP_H - HEADER_H / 2;
+  for (let i = 0; i < 3; i++) {
+    lastPage.drawCircle({
+      x: stampX + PAD + 4 + i * 6,
+      y: dotY,
+      size: 1.8,
+      color: rgb(0.65, 0.80, 1.0),
+    });
+  }
+
+  // Header label "ئاڕاستەکرا بۆ"
+  const headerLabel = "ئاڕاستەکرا بۆ";
+  const headerLabelW = arabicFont.widthOfTextAtSize(headerLabel, FS_HEADER);
+  lastPage.drawText(headerLabel, {
+    x: stampX + STAMP_W - PAD - headerLabelW,
+    y: stampY + STAMP_H - HEADER_H + (HEADER_H - FS_HEADER) / 2 - 1,
+    font: arabicFont,
+    size: FS_HEADER,
+    color: white,
+  });
+
+  // ── Content area ──
+  // Track current y from just below the header, going downward
+  let curY = stampY + STAMP_H - HEADER_H - PAD - FS_DEPT;
+
+  // Department name
+  const deptW = arabicFont.widthOfTextAtSize(departmentName, FS_DEPT);
+  const deptX = Math.max(stampX + PAD, stampX + STAMP_W - PAD - deptW);
+  lastPage.drawText(departmentName, {
+    x: deptX, y: curY,
+    font: arabicFont, size: FS_DEPT,
+    color: deptColor,
+  });
+  curY -= PAD * 0.6 + 1;
+
+  // Thin separator
+  lastPage.drawLine({
+    start: { x: stampX + PAD, y: curY },
+    end: { x: stampX + STAMP_W - PAD, y: curY },
+    thickness: 0.6,
+    color: sepColor,
+  });
+  curY -= PAD * 0.6 + FS_META;
+
+  // User name line
+  const userStr = `نووسەر: ${userName}`;
+  const userW = arabicFont.widthOfTextAtSize(userStr, FS_META);
+  lastPage.drawText(userStr, {
+    x: stampX + STAMP_W - PAD - userW,
+    y: curY,
+    font: arabicFont, size: FS_META,
+    color: metaColor,
+  });
+  curY -= LINE_H;
+
+  // Date line (formatted as YYYY/MM/DD)
+  const d = date;
+  const dateFormatted = `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`;
+  const dateStr = `ڕێکەوت: ${dateFormatted}`;
+  const dateW = arabicFont.widthOfTextAtSize(dateStr, FS_META);
+  lastPage.drawText(dateStr, {
+    x: stampX + STAMP_W - PAD - dateW,
+    y: curY,
+    font: arabicFont, size: FS_META,
+    color: metaColor,
+  });
+  curY -= LINE_H;
+
+  // Notes line (truncated)
+  if (notes) {
+    const truncated = notes.length > 28 ? notes.slice(0, 28) + "…" : notes;
+    const noteStr = `هامش: ${truncated}`;
+    const noteW = arabicFont.widthOfTextAtSize(noteStr, FS_META);
+    lastPage.drawText(noteStr, {
+      x: stampX + STAMP_W - PAD - noteW,
+      y: curY,
+      font: arabicFont, size: FS_META,
+      color: metaColor,
+    });
+    curY -= LINE_H;
+  }
+
+  // Signature image
+  if (sigImage) {
+    curY -= PAD * 0.5;
+    // Thin separator before signature
+    lastPage.drawLine({
+      start: { x: stampX + PAD, y: curY },
+      end: { x: stampX + STAMP_W - PAD, y: curY },
+      thickness: 0.4,
+      color: sepColor,
+    });
+    curY -= PAD * 0.5 + sigDrawH;
+    const sigX = stampX + (STAMP_W - sigDrawW) / 2;
+    lastPage.drawImage(sigImage, {
+      x: sigX, y: curY,
+      width: sigDrawW, height: sigDrawH,
+    });
+  }
+
+  return pdfDoc.save();
+}
 
 // ── Helpers ───────────────────────────────────────────────────
 async function getDocumentWithCreator(id: number) {
@@ -243,7 +458,8 @@ router.post("/documents/:id/attachment", upload.single("attachment"), async (req
 
 // POST /documents/:id/forward
 router.post("/documents/:id/forward", async (req, res) => {
-  const allowed = await canForwardDocuments(req.session?.userId);
+  const userId = req.session?.userId;
+  const allowed = await canForwardDocuments(userId);
   if (!allowed) {
     return res.status(403).json({ error: "تۆ دەسەڵاتی ئاڕاستەکردنی نووسراوت نییە" });
   }
@@ -254,35 +470,86 @@ router.post("/documents/:id/forward", async (req, res) => {
   const parsed = ForwardDocumentBody.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
 
-  const [existing] = await db
-    .select({ id: documentsTable.id })
-    .from(documentsTable)
-    .where(eq(documentsTable.id, paramParsed.data.id))
-    .limit(1);
-  if (!existing) return res.status(404).json({ error: "Document not found" });
+  const docId = paramParsed.data.id;
 
-  const [department] = await db
-    .select({ id: departmentsTable.id, name: departmentsTable.name })
-    .from(departmentsTable)
-    .where(eq(departmentsTable.id, parsed.data.department_id))
-    .limit(1);
+  // Load document, department, and user in parallel
+  const [[existing], [department], [user]] = await Promise.all([
+    db
+      .select({ id: documentsTable.id, file_path: documentsTable.file_path })
+      .from(documentsTable)
+      .where(eq(documentsTable.id, docId))
+      .limit(1),
+    db
+      .select({ id: departmentsTable.id, name: departmentsTable.name })
+      .from(departmentsTable)
+      .where(eq(departmentsTable.id, parsed.data.department_id))
+      .limit(1),
+    db
+      .select({ id: usersTable.id, full_name: usersTable.full_name, signature_image: usersTable.signature_image })
+      .from(usersTable)
+      .where(eq(usersTable.id, userId!))
+      .limit(1),
+  ]);
+
+  if (!existing) return res.status(404).json({ error: "Document not found" });
   if (!department) return res.status(400).json({ error: "Department not found" });
 
   const newStatus = `ئاڕاستەکرا بۆ: ${department.name}`;
+  const notes = parsed.data.notes || null;
 
+  // ── Embed stamp (+ signature if available) onto PDF ──
+  let newFilePath = existing.file_path;
+  if (existing.file_path) {
+    const pdfAbsPath = path.join(process.cwd(), "uploads", existing.file_path);
+    if (fs.existsSync(pdfAbsPath)) {
+      try {
+        // Resolve signature path
+        let sigAbsPath: string | null = null;
+        if (user?.signature_image) {
+          const sigFilename = path.basename(user.signature_image);
+          const candidate = path.join(process.cwd(), "uploads", "signatures", sigFilename);
+          if (fs.existsSync(candidate)) sigAbsPath = candidate;
+        }
+
+        const stampedBytes = await embedForwardStamp({
+          pdfAbsPath,
+          departmentName: department.name,
+          userName: user?.full_name ?? "—",
+          notes,
+          sigAbsPath,
+          date: new Date(),
+        });
+
+        const newFilename = `forwarded-${Date.now()}-${path.basename(existing.file_path)}`;
+        const newAbsPath = path.join(process.cwd(), "uploads", "attachments", newFilename);
+        await fs.promises.writeFile(newAbsPath, stampedBytes);
+        newFilePath = `attachments/${newFilename}`;
+      } catch (err) {
+        // Non-fatal: log and continue without stamping
+        console.error("Stamp embedding failed, forwarding without stamp:", err);
+      }
+    }
+  }
+
+  // Update document status and file path
   await db
     .update(documentsTable)
-    .set({ current_status: newStatus, updated_at: new Date() })
-    .where(eq(documentsTable.id, paramParsed.data.id));
+    .set({ current_status: newStatus, file_path: newFilePath, updated_at: new Date() })
+    .where(eq(documentsTable.id, docId));
+
+  const stampApplied = newFilePath !== existing.file_path;
+  const actionLabel = stampApplied
+    ? `نووسراوەکە ئاڕاستەکرا بۆ: ${department.name} (هامش و ئیمزا تومارکرا)`
+    : `نووسراوەکە ئاڕاستەکرا بۆ: ${department.name}`;
 
   await db.insert(documentLogsTable).values({
-    document_id: paramParsed.data.id,
-    user_id: req.session?.userId ?? null,
-    action: `نووسراوەکە ئاڕاستەکرا بۆ: ${department.name}`,
-    notes: parsed.data.notes || null,
+    document_id: docId,
+    user_id: userId ?? null,
+    action: actionLabel,
+    notes,
   });
 
-  const result = await getDocumentWithCreator(paramParsed.data.id);
+  const result = await getDocumentWithCreator(docId);
   return res.json(result);
 });
 
