@@ -710,7 +710,7 @@ router.post("/documents/:id/sign", async (req, res) => {
   return res.json(result);
 });
 
-// GET /documents/uploads/attachments/:filename — authenticated file download
+// GET /documents/uploads/attachments/:filename — authenticated inline view
 // file_path in DB is stored as "attachments/<filename>", so this route mirrors that shape.
 router.get("/documents/uploads/attachments/:filename", (req, res) => {
   if (!req.session?.userId) {
@@ -721,6 +721,48 @@ router.get("/documents/uploads/attachments/:filename", (req, res) => {
   if (!fs.existsSync(filePath)) {
     return res.status(404).json({ error: "File not found" });
   }
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader("Content-Disposition", "inline");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  return res.sendFile(filePath);
+});
+
+// GET /documents/:id/download — force-download the attached PDF with a clean filename
+router.get("/documents/:id/download", async (req, res) => {
+  if (!req.session?.userId) {
+    return res.status(401).json({ error: "Authentication required" });
+  }
+  const idParsed = GetDocumentParams.safeParse(req.params);
+  if (!idParsed.success) return res.status(400).json({ error: "Invalid document ID" });
+
+  const [doc] = await db
+    .select({
+      id: documentsTable.id,
+      document_number: documentsTable.document_number,
+      file_path: documentsTable.file_path,
+    })
+    .from(documentsTable)
+    .where(eq(documentsTable.id, idParsed.data.id))
+    .limit(1);
+
+  if (!doc) return res.status(404).json({ error: "Document not found" });
+  if (!doc.file_path) return res.status(404).json({ error: "No attachment for this document" });
+
+  const filename = path.basename(doc.file_path);
+  const filePath = path.join(process.cwd(), "uploads", "attachments", filename);
+  if (!fs.existsSync(filePath)) {
+    return res.status(404).json({ error: "File not found on disk" });
+  }
+
+  // Use the document number as the download filename (safe fallback)
+  const safeDocNumber = doc.document_number.replace(/[^\w\-٠-٩]/g, "_");
+  const downloadName = `${safeDocNumber || `document-${doc.id}`}.pdf`;
+
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader(
+    "Content-Disposition",
+    `attachment; filename="${downloadName}"; filename*=UTF-8''${encodeURIComponent(downloadName)}`
+  );
   return res.sendFile(filePath);
 });
 

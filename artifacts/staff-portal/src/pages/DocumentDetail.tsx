@@ -15,7 +15,6 @@ import {
   RefreshCw,
   Upload,
   Stamp,
-  Info,
 } from "lucide-react";
 import {
   useGetDocument,
@@ -47,7 +46,7 @@ function statusColor(status: string): string {
   return "bg-muted text-muted-foreground border-border";
 }
 
-type PreviewStatus = "idle" | "checking" | "ok" | "error";
+type PreviewStatus = "idle" | "ok";
 
 export default function DocumentDetail() {
   const [, params] = useRoute("/documents/:id");
@@ -132,28 +131,18 @@ export default function DocumentDetail() {
     ? `/api/documents/uploads/${document.file_path}`
     : null;
 
-  // Pre-flight check before rendering the PDF in an iframe, so we can fall
-  // back to the download button if the file is missing or not a PDF.
+  const documentDownloadUrl = document?.id
+    ? `/api/documents/${document.id}/download`
+    : null;
+
+  // When the preview modal opens, mark status as "ok" immediately — the
+  // <object> element handles its own load/error states without a preflight.
   useEffect(() => {
-    if (!previewOpen || !documentFileUrl) return;
-    let cancelled = false;
-    setPreviewStatus("checking");
-    fetch(documentFileUrl, { credentials: "include" })
-      .then((res) => {
-        if (cancelled) return;
-        const contentType = res.headers.get("content-type") || "";
-        if (res.ok && contentType.includes("pdf")) {
-          setPreviewStatus("ok");
-        } else {
-          setPreviewStatus("error");
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setPreviewStatus("error");
-      });
-    return () => {
-      cancelled = true;
-    };
+    if (previewOpen && documentFileUrl) {
+      setPreviewStatus("ok");
+    } else if (!previewOpen) {
+      setPreviewStatus("idle");
+    }
   }, [previewOpen, documentFileUrl]);
 
   // Plain note — no department
@@ -265,15 +254,16 @@ export default function DocumentDetail() {
                       <Eye className="h-4 w-4" />
                       بینین و داگرتنی هاوپێچ (PDF)
                     </button>
-                    <a
-                      href={fileUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      title="داگرتنی هاوپێچ"
-                      className="flex items-center justify-center rounded-md border border-emerald-600 text-emerald-600 hover:bg-emerald-50 py-3 px-4 transition-colors"
-                    >
-                      <Download className="h-4 w-4" />
-                    </a>
+                    {documentDownloadUrl && (
+                      <a
+                        href={documentDownloadUrl}
+                        download
+                        title="داگرتنی هاوپێچ"
+                        className="flex items-center justify-center rounded-md border border-emerald-600 text-emerald-600 hover:bg-emerald-50 py-3 px-4 transition-colors"
+                      >
+                        <Download className="h-4 w-4" />
+                      </a>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -444,49 +434,44 @@ export default function DocumentDetail() {
           </DialogHeader>
 
           <div className="flex-1 min-h-0 relative bg-muted/30">
-            {previewStatus === "checking" && (
+            {previewStatus === "ok" && documentFileUrl ? (
+              <object
+                data={documentFileUrl}
+                type="application/pdf"
+                className="absolute inset-0 w-full h-full"
+                aria-label="پیشاندانی هاوپێچ (PDF)"
+              >
+                {/* Fallback when browser cannot render PDF inline */}
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 px-6 text-center" style={ku}>
+                  <AlertTriangle className="h-8 w-8 text-amber-500" />
+                  <p className="text-sm text-muted-foreground">
+                    وێبگەڕەکەت نەتوانی PDF نیشان بدات. تکایە فایلەکە دابەزێنە.
+                  </p>
+                  {documentDownloadUrl && (
+                    <a
+                      href={documentDownloadUrl}
+                      download
+                      className="flex items-center gap-2 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white font-medium py-2.5 px-5 text-sm transition-colors"
+                    >
+                      <Download className="h-4 w-4" />
+                      داگرتنی هاوپێچ
+                    </a>
+                  )}
+                </div>
+              </object>
+            ) : (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-muted-foreground" style={ku}>
                 <Loader2 className="h-6 w-6 animate-spin" />
-                <p className="text-sm">هاوپێچ بارگیری دەکرێت...</p>
+                <p className="text-sm">چاوەڕێ بکە...</p>
               </div>
-            )}
-
-            {previewStatus === "error" && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 px-6 text-center" style={ku}>
-                <AlertTriangle className="h-8 w-8 text-amber-500" />
-                <p className="text-sm text-muted-foreground">
-                  نەتوانرا هاوپێچەکە لەناو لاپەڕەدا پیشان بدرێت. تکایە داگرتنی هاوپێچ تاقی بکەوە.
-                </p>
-                {fileUrl && (
-                  <a
-                    href={fileUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center gap-2 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white font-medium py-2.5 px-5 text-sm transition-colors"
-                  >
-                    <Download className="h-4 w-4" />
-                    داگرتنی هاوپێچ
-                  </a>
-                )}
-              </div>
-            )}
-
-            {previewStatus === "ok" && fileUrl && (
-              <iframe
-                src={fileUrl}
-                title="پیشاندانی هاوپێچ (PDF)"
-                className="absolute inset-0 w-full h-full border-0"
-                onError={() => setPreviewStatus("error")}
-              />
             )}
           </div>
 
           <div className="flex items-center justify-end gap-2 p-3 border-t bg-background">
-            {fileUrl && (
+            {documentDownloadUrl && (
               <a
-                href={fileUrl}
-                target="_blank"
-                rel="noopener noreferrer"
+                href={documentDownloadUrl}
+                download
                 className="flex items-center gap-2 rounded-md border py-2 px-4 text-sm hover:bg-muted transition-colors"
               >
                 <Download className="h-4 w-4" />
