@@ -24,15 +24,26 @@ const ku: React.CSSProperties = { fontFamily: "'Noto Kufi Arabic', sans-serif" }
 const statusOptions = ["نوێ", "لە پێداچوونەوەدایە", "پەسەندکراوە", "ڕەتکراوەتەوە", "کۆتاییهاتووە"];
 
 // ── Schemas ───────────────────────────────────────────────────
+const ALLOWED_MIME_TYPES = [
+  "application/pdf",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "image/jpeg",
+  "image/png",
+];
+
 const createSchema = z.object({
   document_number: z.string().min(1, "ژمارەی نوسراو پێویستە").max(100),
   document_date: z.string().min(1, "بەرواری نوسراو پێویستە"),
   subject: z.string().min(1, "بابەت پێویستە").max(255),
   current_status: z.string().min(1),
   attachment: z
-    .instanceof(File, { message: "فایلی PDF پێویستە" })
-    .refine((f) => f.type === "application/pdf", "تەنها فایلی PDF قبووڵدەکرێت")
-    .refine((f) => f.size <= 10 * 1024 * 1024, "فایلەکە دەبێت کەمتر لە ١٠ مێگابایت بێت"),
+    .instanceof(File, { message: "فایلێک هەڵبژێرە" })
+    .refine(
+      (f) => ALLOWED_MIME_TYPES.includes(f.type),
+      "تەنها فایلی PDF، Word (.doc/.docx) و وێنە (.jpg/.png) قبووڵدەکرێن"
+    )
+    .refine((f) => f.size <= 20 * 1024 * 1024, "فایلەکە دەبێت کەمتر لە ٢٠ مێگابایت بێت"),
 });
 
 const editSchema = z.object({
@@ -275,14 +286,14 @@ export default function DocumentForm() {
                 <SubjectField control={createForm.control} />
                 <StatusField control={createForm.control} />
 
-                {/* PDF file upload */}
+                {/* Attachment upload */}
                 <FormField
                   control={createForm.control}
                   name="attachment"
                   render={({ field: { onChange } }) => (
                     <FormItem className="sm:col-span-2">
                       <FormLabel className="flex items-center gap-1.5" style={ku}>
-                        <Paperclip className="h-3.5 w-3.5" /> فایلی PDF
+                        <Paperclip className="h-3.5 w-3.5" /> هاوپێچ
                       </FormLabel>
                       <FormControl>
                         <div
@@ -292,7 +303,7 @@ export default function DocumentForm() {
                           <input
                             ref={fileInputRef}
                             type="file"
-                            accept=".pdf,application/pdf"
+                            accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png"
                             className="hidden"
                             onChange={(e) => {
                               const file = e.target.files?.[0];
@@ -311,10 +322,10 @@ export default function DocumentForm() {
                             <div className="space-y-1">
                               <Upload className="h-6 w-6 mx-auto text-muted-foreground" />
                               <p className="text-sm text-muted-foreground" style={ku}>
-                                کلیک بکە بۆ هەڵبژاردنی فایلی PDF
+                                کلیک بکە بۆ هەڵبژاردنی هاوپێچ
                               </p>
                               <p className="text-xs text-muted-foreground" style={ku}>
-                                زۆرترین قەبارە: ١٠ مێگابایت
+                                PDF، Word (.doc/.docx)، وێنە (.jpg/.png) — زۆرترین قەبارە: ٢٠ مێگابایت
                               </p>
                             </div>
                           )}

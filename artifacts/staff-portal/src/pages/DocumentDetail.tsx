@@ -135,8 +135,16 @@ export default function DocumentDetail() {
     ? `/api/documents/${document.id}/download`
     : null;
 
-  // When the preview modal opens, mark status as "ok" immediately — the
-  // <object> element handles its own load/error states without a preflight.
+  /** Detect attachment type from the stored file_path extension */
+  const attachmentType = (() => {
+    const ext = (document?.file_path ?? "").split(".").pop()?.toLowerCase() ?? "";
+    if (ext === "pdf") return "pdf";
+    if (["jpg", "jpeg", "png"].includes(ext)) return "image";
+    if (["doc", "docx"].includes(ext)) return "word";
+    return "other";
+  })();
+
+  // When the preview modal opens, mark status as "ok" immediately.
   useEffect(() => {
     if (previewOpen && documentFileUrl) {
       setPreviewStatus("ok");
@@ -429,36 +437,61 @@ export default function DocumentDetail() {
           <DialogHeader className="p-4 border-b">
             <DialogTitle className="flex items-center gap-2 text-base" style={ku}>
               <FileText className="h-4 w-4 text-muted-foreground" />
-              پیشاندانی هاوپێچ (PDF) — {document.document_number}
+              پیشاندانی هاوپێچ — {document.document_number}
             </DialogTitle>
           </DialogHeader>
 
           <div className="flex-1 min-h-0 relative bg-muted/30">
             {previewStatus === "ok" && documentFileUrl ? (
-              <object
-                data={documentFileUrl}
-                type="application/pdf"
-                className="absolute inset-0 w-full h-full"
-                aria-label="پیشاندانی هاوپێچ (PDF)"
-              >
-                {/* Fallback when browser cannot render PDF inline */}
-                <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 px-6 text-center" style={ku}>
-                  <AlertTriangle className="h-8 w-8 text-amber-500" />
-                  <p className="text-sm text-muted-foreground">
-                    وێبگەڕەکەت نەتوانی PDF نیشان بدات. تکایە فایلەکە دابەزێنە.
-                  </p>
-                  {documentDownloadUrl && (
-                    <a
-                      href={documentDownloadUrl}
-                      download
-                      className="flex items-center gap-2 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white font-medium py-2.5 px-5 text-sm transition-colors"
-                    >
-                      <Download className="h-4 w-4" />
-                      داگرتنی هاوپێچ
-                    </a>
-                  )}
-                </div>
-              </object>
+              <>
+                {/* ── PDF ── */}
+                {attachmentType === "pdf" && (
+                  <object
+                    data={documentFileUrl}
+                    type="application/pdf"
+                    className="absolute inset-0 w-full h-full"
+                    aria-label="پیشاندانی هاوپێچ (PDF)"
+                  >
+                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 px-6 text-center" style={ku}>
+                      <AlertTriangle className="h-8 w-8 text-amber-500" />
+                      <p className="text-sm text-muted-foreground">وێبگەڕەکەت نەتوانی PDF نیشان بدات. تکایە فایلەکە دابەزێنە.</p>
+                      {documentDownloadUrl && (
+                        <a href={documentDownloadUrl} download className="flex items-center gap-2 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white font-medium py-2.5 px-5 text-sm transition-colors">
+                          <Download className="h-4 w-4" />داگرتنی هاوپێچ
+                        </a>
+                      )}
+                    </div>
+                  </object>
+                )}
+
+                {/* ── Image ── */}
+                {attachmentType === "image" && (
+                  <div className="absolute inset-0 flex items-center justify-center p-4 overflow-auto">
+                    <img
+                      src={documentFileUrl}
+                      alt="هاوپێچی نووسراو"
+                      className="max-w-full max-h-full object-contain rounded shadow"
+                    />
+                  </div>
+                )}
+
+                {/* ── Word / other — download only ── */}
+                {(attachmentType === "word" || attachmentType === "other") && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 px-6 text-center" style={ku}>
+                    <FileText className="h-12 w-12 text-blue-500" />
+                    <p className="text-sm text-muted-foreground">
+                      {attachmentType === "word"
+                        ? "فایلی Word لەناو وێبگەڕدا پیشاندانی ناکرێت. تکایە دابەزێنە."
+                        : "ئەم جۆرە فایلە پیشاندانی ناکرێت. تکایە دابەزێنە."}
+                    </p>
+                    {documentDownloadUrl && (
+                      <a href={documentDownloadUrl} download className="flex items-center gap-2 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-medium py-2.5 px-5 text-sm transition-colors">
+                        <Download className="h-4 w-4" />داگرتنی هاوپێچ
+                      </a>
+                    )}
+                  </div>
+                )}
+              </>
             ) : (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-muted-foreground" style={ku}>
                 <Loader2 className="h-6 w-6 animate-spin" />
@@ -500,7 +533,7 @@ export default function DocumentDetail() {
 
           <div className="space-y-4">
             <p className="text-sm text-muted-foreground">
-              هاوپێچی PDF ی نوێ هەڵبژێرە بۆ ئەوەی جێگای هاوپێچی ئێستای نووسراوەکە بگرێتەوە. ئەم کردارە تۆمار دەکرێت لە مێژووی جووڵەی نووسراودا.
+              هاوپێچی نوێ هەڵبژێرە بۆ ئەوەی جێگای هاوپێچی ئێستای نووسراوەکە بگرێتەوە. ئەم کردارە تۆمار دەکرێت لە مێژووی جووڵەی نووسراودا.
             </p>
 
             <label
@@ -509,12 +542,15 @@ export default function DocumentDetail() {
             >
               <Upload className="h-6 w-6 text-muted-foreground" />
               <span className="text-sm text-muted-foreground">
-                {newAttachment ? newAttachment.name : "کلیک بکە بۆ هەڵبژاردنی فایلی PDF"}
+                {newAttachment ? newAttachment.name : "کلیک بکە بۆ هەڵبژاردنی هاوپێچ"}
+              </span>
+              <span className="text-xs text-muted-foreground/70">
+                PDF، Word (.doc/.docx)، وێنە (.jpg/.png)
               </span>
               <input
                 id="replace-attachment-input"
                 type="file"
-                accept="application/pdf"
+                accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png"
                 className="hidden"
                 onChange={(e) => setNewAttachment(e.target.files?.[0] ?? null)}
               />

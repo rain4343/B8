@@ -38,23 +38,43 @@ async function canForwardDocuments(userId: number | undefined): Promise<boolean>
 const uploadDir = path.join(process.cwd(), "uploads", "attachments");
 fs.mkdirSync(uploadDir, { recursive: true });
 
+/** Allowed attachment MIME types → canonical file extension */
+const ALLOWED_ATTACHMENT_TYPES: Record<string, string> = {
+  "application/pdf": ".pdf",
+  "application/msword": ".doc",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+  "image/jpeg": ".jpg",
+  "image/png": ".png",
+};
+
+/** Map file extension → Content-Type for serving */
+const EXT_TO_MIME: Record<string, string> = {
+  ".pdf":  "application/pdf",
+  ".doc":  "application/msword",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".jpg":  "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png":  "image/png",
+};
+
 const storage = multer.diskStorage({
   destination: uploadDir,
   filename: (_req, file, cb) => {
     const unique = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
-    const ext = path.extname(file.originalname).toLowerCase() || ".pdf";
+    const ext = ALLOWED_ATTACHMENT_TYPES[file.mimetype]
+      ?? (path.extname(file.originalname).toLowerCase() || ".bin");
     cb(null, `${unique}${ext}`);
   },
 });
 
 const upload = multer({
   storage,
-  limits: { fileSize: 10 * 1024 * 1024 }, // 10 MB
+  limits: { fileSize: 20 * 1024 * 1024 }, // 20 MB
   fileFilter: (_req, file, cb) => {
-    if (file.mimetype === "application/pdf") {
+    if (file.mimetype in ALLOWED_ATTACHMENT_TYPES) {
       cb(null, true);
     } else {
-      cb(new Error("PDF files only"));
+      cb(new Error("تەنها فایلی PDF، Word (.doc/.docx) و وێنە (.jpg/.png) قبووڵدەکرێن"));
     }
   },
 });
@@ -721,7 +741,9 @@ router.get("/documents/uploads/attachments/:filename", (req, res) => {
   if (!fs.existsSync(filePath)) {
     return res.status(404).json({ error: "File not found" });
   }
-  res.setHeader("Content-Type", "application/pdf");
+  const ext = path.extname(filename).toLowerCase();
+  const mime = EXT_TO_MIME[ext] ?? "application/octet-stream";
+  res.setHeader("Content-Type", mime);
   res.setHeader("Content-Disposition", "inline");
   res.setHeader("X-Content-Type-Options", "nosniff");
   return res.sendFile(filePath);
@@ -754,11 +776,12 @@ router.get("/documents/:id/download", async (req, res) => {
     return res.status(404).json({ error: "File not found on disk" });
   }
 
-  // Use the document number as the download filename (safe fallback)
+  // Use the document number + real extension as the download filename
+  const ext = path.extname(filename).toLowerCase() || ".bin";
+  const mime = EXT_TO_MIME[ext] ?? "application/octet-stream";
   const safeDocNumber = doc.document_number.replace(/[^\w\-٠-٩]/g, "_");
-  const downloadName = `${safeDocNumber || `document-${doc.id}`}.pdf`;
-
-  res.setHeader("Content-Type", "application/pdf");
+  const downloadName = `${safeDocNumber || `document-${doc.id}`}${ext}`;
+  res.setHeader("Content-Type", mime);
   res.setHeader(
     "Content-Disposition",
     `attachment; filename="${downloadName}"; filename*=UTF-8''${encodeURIComponent(downloadName)}`
