@@ -73,18 +73,17 @@ async function getArabicFontBytes(): Promise<Buffer> {
 }
 
 /**
- * Embeds an official forwarding stamp (and optionally the user's signature)
- * onto the last page of the PDF and returns the modified bytes.
+ * Embeds the forwarding note, date, and signature onto the last page of the PDF.
+ * Design: clean and minimal — plain text only, no borders or boxes.
+ * Signature: large and prominent on the left side of the page.
  */
 async function embedForwardStamp(opts: {
   pdfAbsPath: string;
-  departmentName: string;
-  userName: string;
   notes: string | null;
   sigAbsPath: string | null;
   date: Date;
 }): Promise<Uint8Array> {
-  const { pdfAbsPath, departmentName, userName, notes, sigAbsPath, date } = opts;
+  const { pdfAbsPath, notes, sigAbsPath, date } = opts;
 
   const pdfBytes = await fs.promises.readFile(pdfAbsPath);
   const pdfDoc = await PDFDocument.load(pdfBytes);
@@ -93,7 +92,7 @@ async function embedForwardStamp(opts: {
   const fontBytes = await getArabicFontBytes();
   const arabicFont = await pdfDoc.embedFont(fontBytes);
 
-  // Load signature image if available
+  // Load signature image — large and prominent
   let sigImage: Awaited<ReturnType<typeof pdfDoc.embedPng>> | null = null;
   let sigDrawW = 0;
   let sigDrawH = 0;
@@ -104,170 +103,83 @@ async function embedForwardStamp(opts: {
       ? await pdfDoc.embedPng(sigBytes)
       : await pdfDoc.embedJpg(sigBytes);
     const { width: iw, height: ih } = sigImage.size();
-    const scale = Math.min(160 / iw, 48 / ih);
+    // Large signature: up to 220 × 130 pt
+    const scale = Math.min(220 / iw, 130 / ih);
     sigDrawW = iw * scale;
     sigDrawH = ih * scale;
   }
 
   const pages = pdfDoc.getPages();
   const lastPage = pages[pages.length - 1];
-  const { width } = lastPage.getSize();
 
-  // ── Layout constants ──
-  const STAMP_W = 210;
-  const PAD = 9;
-  const HEADER_H = 23;
-  const LINE_H = 13.5;
-  const FS_HEADER = 9.5;
-  const FS_DEPT = 10.5;
-  const FS_META = 8.5;
+  const FS = 10;
+  const LINE_H = 14;
+  const LEFT_X = 30;
+  const BOTTOM_MARGIN = 30;
+  const textColor = rgb(0.08, 0.08, 0.12);
 
-  // Calculate stamp height dynamically
-  let bodyH = PAD;
-  bodyH += LINE_H;          // dept name
-  bodyH += PAD * 0.6 + 1;  // thin separator
-  bodyH += PAD * 0.6;
-  bodyH += LINE_H;          // user name
-  bodyH += LINE_H;          // date
-  if (notes) bodyH += LINE_H; // notes line
-  if (sigImage) bodyH += sigDrawH + PAD; // signature block
-  bodyH += PAD;             // bottom padding
-
-  const STAMP_H = HEADER_H + bodyH;
-
-  // Position: bottom-right (right side for RTL documents)
-  const stampX = width - STAMP_W - 28;
-  const stampY = 28;
-
-  // ── Colours ──
-  const blue = rgb(0.11, 0.33, 0.62);
-  const lightBg = rgb(0.95, 0.97, 1.0);
-  const white = rgb(1, 1, 1);
-  const deptColor = rgb(0.08, 0.26, 0.52);
-  const metaColor = rgb(0.38, 0.38, 0.45);
-  const sepColor = rgb(0.60, 0.74, 0.90);
-
-  // ── Draw outer border (thin double-line effect) ──
-  lastPage.drawRectangle({
-    x: stampX - 2, y: stampY - 2,
-    width: STAMP_W + 4, height: STAMP_H + 4,
-    color: rgb(0.80, 0.88, 0.97),
-    borderWidth: 0,
-  });
-  // Main box
-  lastPage.drawRectangle({
-    x: stampX, y: stampY,
-    width: STAMP_W, height: STAMP_H,
-    color: lightBg,
-    borderColor: blue,
-    borderWidth: 1.5,
-  });
-
-  // ── Header bar ──
-  lastPage.drawRectangle({
-    x: stampX, y: stampY + STAMP_H - HEADER_H,
-    width: STAMP_W, height: HEADER_H,
-    color: blue,
-  });
-
-  // Small decorative accent dots in header
-  const dotY = stampY + STAMP_H - HEADER_H / 2;
-  for (let i = 0; i < 3; i++) {
-    lastPage.drawCircle({
-      x: stampX + PAD + 4 + i * 6,
-      y: dotY,
-      size: 1.8,
-      color: rgb(0.65, 0.80, 1.0),
-    });
-  }
-
-  // Header label "ئاڕاستەکرا بۆ"
-  const headerLabel = "ئاڕاستەکرا بۆ";
-  const headerLabelW = arabicFont.widthOfTextAtSize(headerLabel, FS_HEADER);
-  lastPage.drawText(headerLabel, {
-    x: stampX + STAMP_W - PAD - headerLabelW,
-    y: stampY + STAMP_H - HEADER_H + (HEADER_H - FS_HEADER) / 2 - 1,
-    font: arabicFont,
-    size: FS_HEADER,
-    color: white,
-  });
-
-  // ── Content area ──
-  // Track current y from just below the header, going downward
-  let curY = stampY + STAMP_H - HEADER_H - PAD - FS_DEPT;
-
-  // Department name
-  const deptW = arabicFont.widthOfTextAtSize(departmentName, FS_DEPT);
-  const deptX = Math.max(stampX + PAD, stampX + STAMP_W - PAD - deptW);
-  lastPage.drawText(departmentName, {
-    x: deptX, y: curY,
-    font: arabicFont, size: FS_DEPT,
-    color: deptColor,
-  });
-  curY -= PAD * 0.6 + 1;
-
-  // Thin separator
-  lastPage.drawLine({
-    start: { x: stampX + PAD, y: curY },
-    end: { x: stampX + STAMP_W - PAD, y: curY },
-    thickness: 0.6,
-    color: sepColor,
-  });
-  curY -= PAD * 0.6 + FS_META;
-
-  // User name line
-  const userStr = `نووسەر: ${userName}`;
-  const userW = arabicFont.widthOfTextAtSize(userStr, FS_META);
-  lastPage.drawText(userStr, {
-    x: stampX + STAMP_W - PAD - userW,
-    y: curY,
-    font: arabicFont, size: FS_META,
-    color: metaColor,
-  });
-  curY -= LINE_H;
-
-  // Date line (formatted as YYYY/MM/DD)
+  // Format date as YYYY/MM/DD
   const d = date;
-  const dateFormatted = `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`;
-  const dateStr = `ڕێکەوت: ${dateFormatted}`;
-  const dateW = arabicFont.widthOfTextAtSize(dateStr, FS_META);
-  lastPage.drawText(dateStr, {
-    x: stampX + STAMP_W - PAD - dateW,
-    y: curY,
-    font: arabicFont, size: FS_META,
-    color: metaColor,
-  });
-  curY -= LINE_H;
+  const dateStr = `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`;
 
-  // Notes line (truncated)
-  if (notes) {
-    const truncated = notes.length > 28 ? notes.slice(0, 28) + "…" : notes;
-    const noteStr = `هامش: ${truncated}`;
-    const noteW = arabicFont.widthOfTextAtSize(noteStr, FS_META);
-    lastPage.drawText(noteStr, {
-      x: stampX + STAMP_W - PAD - noteW,
-      y: curY,
-      font: arabicFont, size: FS_META,
-      color: metaColor,
-    });
-    curY -= LINE_H;
+  // Layout from bottom of left side, stacking upward:
+  //   BOTTOM_MARGIN  → date baseline
+  //   + LINE_H       → note text baseline (if notes)
+  //   + gap          → bottom of signature
+  //   + sigDrawH     → top of signature
+
+  let curY = BOTTOM_MARGIN;
+
+  // Date — always present
+  lastPage.drawText(dateStr, {
+    x: LEFT_X,
+    y: curY,
+    font: arabicFont,
+    size: FS,
+    color: textColor,
+  });
+  curY += LINE_H;
+
+  // Note text — only the raw note, no label prefix
+  if (notes && notes.trim()) {
+    // Wrap long notes across up to 3 lines (~45 chars each)
+    const words = notes.trim().split(/\s+/);
+    const lines: string[] = [];
+    let current = "";
+    for (const word of words) {
+      const candidate = current ? `${current} ${word}` : word;
+      if (arabicFont.widthOfTextAtSize(candidate, FS) > 230) {
+        if (current) lines.push(current);
+        current = word;
+        if (lines.length >= 2) break; // cap at 3 lines total
+      } else {
+        current = candidate;
+      }
+    }
+    if (current) lines.push(current);
+
+    // Draw lines bottom-to-top (so first line is closest to date)
+    for (let i = lines.length - 1; i >= 0; i--) {
+      lastPage.drawText(lines[i], {
+        x: LEFT_X,
+        y: curY + (lines.length - 1 - i) * LINE_H,
+        font: arabicFont,
+        size: FS,
+        color: textColor,
+      });
+    }
+    curY += lines.length * LINE_H + 6;
+  } else {
+    curY += 6;
   }
 
-  // Signature image
+  // Signature — large, left side, above the text
   if (sigImage) {
-    curY -= PAD * 0.5;
-    // Thin separator before signature
-    lastPage.drawLine({
-      start: { x: stampX + PAD, y: curY },
-      end: { x: stampX + STAMP_W - PAD, y: curY },
-      thickness: 0.4,
-      color: sepColor,
-    });
-    curY -= PAD * 0.5 + sigDrawH;
-    const sigX = stampX + (STAMP_W - sigDrawW) / 2;
     lastPage.drawImage(sigImage, {
-      x: sigX, y: curY,
-      width: sigDrawW, height: sigDrawH,
+      x: LEFT_X,
+      y: curY,
+      width: sigDrawW,
+      height: sigDrawH,
     });
   }
 
@@ -513,8 +425,6 @@ router.post("/documents/:id/forward", async (req, res) => {
 
         const stampedBytes = await embedForwardStamp({
           pdfAbsPath,
-          departmentName: department.name,
-          userName: user?.full_name ?? "—",
           notes,
           sigAbsPath,
           date: new Date(),
