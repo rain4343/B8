@@ -44,6 +44,31 @@ const sigUpload = multer({
   },
 });
 
+// ── Avatar upload setup ────────────────────────────────────────
+const avatarUploadDir = path.join(process.cwd(), "uploads", "avatars");
+fs.mkdirSync(avatarUploadDir, { recursive: true });
+
+const avatarStorage = multer.diskStorage({
+  destination: avatarUploadDir,
+  filename: (_req, file, cb) => {
+    const unique = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
+    const ext = file.mimetype === "image/png" ? ".png" : ".jpg";
+    cb(null, `${unique}${ext}`);
+  },
+});
+
+const avatarUpload = multer({
+  storage: avatarStorage,
+  limits: { fileSize: 3 * 1024 * 1024 }, // 3 MB
+  fileFilter: (_req, file, cb) => {
+    if (["image/png", "image/jpeg"].includes(file.mimetype)) {
+      cb(null, true);
+    } else {
+      cb(new Error("PNG or JPG files only"));
+    }
+  },
+});
+
 // ── Helpers ───────────────────────────────────────────────────
 async function getUserWithRoles(id: number) {
   const [user] = await db
@@ -52,6 +77,8 @@ async function getUserWithRoles(id: number) {
       full_name: usersTable.full_name,
       username: usersTable.username,
       email: usersTable.email,
+      phone: usersTable.phone,
+      avatar_image: usersTable.avatar_image,
       department_id: usersTable.department_id,
       department_name: departmentsTable.name,
       signature_image: usersTable.signature_image,
@@ -76,8 +103,16 @@ async function getUserWithRoles(id: number) {
 
 // GET /users/uploads/signatures/:filename  — serve signature images
 router.get("/users/uploads/signatures/:filename", (req, res) => {
-  const filename = path.basename(req.params.filename); // prevent path traversal
+  const filename = path.basename(req.params.filename);
   const filePath = path.join(sigUploadDir, filename);
+  if (!fs.existsSync(filePath)) return res.status(404).json({ error: "Not found" });
+  return res.sendFile(filePath);
+});
+
+// GET /users/uploads/avatars/:filename  — serve avatar images
+router.get("/users/uploads/avatars/:filename", (req, res) => {
+  const filename = path.basename(req.params.filename);
+  const filePath = path.join(avatarUploadDir, filename);
   if (!fs.existsSync(filePath)) return res.status(404).json({ error: "Not found" });
   return res.sendFile(filePath);
 });
@@ -285,6 +320,37 @@ router.delete("/users/:id/roles/:roleId", async (req, res) => {
 
   const result = await getUserWithRoles(id);
   if (!result) return res.status(404).json({ error: "User not found" });
+  return res.json(result);
+});
+
+// POST /users/:id/avatar  — upload profile picture (PNG or JPG)
+router.post("/users/:id/avatar", avatarUpload.single("avatar"), async (req, res) => {
+  const parsed = GetUserParams.safeParse(req.params);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid user ID" });
+  const { id } = parsed.data;
+
+  // Only the user themselves may update their own avatar
+  if (!req.session?.userId) return res.status(401).json({ error: "Authentication required" });
+  if (req.session.userId !== id) return res.status(403).json({ error: "دەسەڵاتت نییە" });
+
+  if (!req.file) return res.status(400).json({ error: "No file uploaded" });
+
+  const [exists] = await db
+    .select({ id: usersTable.id, avatar_image: usersTable.avatar_image })
+    .from(usersTable)
+    .where(eq(usersTable.id, id))
+    .limit(1);
+  if (!exists) return res.status(404).json({ error: "User not found" });
+
+  // Delete old avatar file if present
+  if (exists.avatar_image) {
+    const oldPath = path.join(avatarUploadDir, path.basename(exists.avatar_image));
+    if (fs.existsSync(oldPath)) fs.unlinkSync(oldPath);
+  }
+
+  await db.update(usersTable).set({ avatar_image: req.file.filename, updated_at: new Date() }).where(eq(usersTable.id, id));
+
+  const result = await getUserWithRoles(id);
   return res.json(result);
 });
 

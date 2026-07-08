@@ -173,6 +173,8 @@ export const CreateUserResponse = zod.object({
   "full_name": zod.string(),
   "username": zod.string(),
   "email": zod.string(),
+  "phone": zod.string().nullish(),
+  "avatar_image": zod.string().nullish(),
   "department_id": zod.number().nullish(),
   "department_name": zod.string().nullish(),
   "signature_image": zod.string().nullish(),
@@ -197,6 +199,8 @@ export const GetUserResponse = zod.object({
   "full_name": zod.string(),
   "username": zod.string(),
   "email": zod.string(),
+  "phone": zod.string().nullish(),
+  "avatar_image": zod.string().nullish(),
   "department_id": zod.number().nullish(),
   "department_name": zod.string().nullish(),
   "signature_image": zod.string().nullish(),
@@ -230,6 +234,7 @@ export const UpdateUserBody = zod.object({
   "email": zod.string().email().optional(),
   "password": zod.string().min(updateUserBodyPasswordMin).optional(),
   "department_id": zod.number().nullish(),
+  "phone": zod.string().max(30).nullish(),
   "role_ids": zod.array(zod.number()).optional()
 })
 
@@ -238,6 +243,8 @@ export const UpdateUserResponse = zod.object({
   "full_name": zod.string(),
   "username": zod.string(),
   "email": zod.string(),
+  "phone": zod.string().nullish(),
+  "avatar_image": zod.string().nullish(),
   "department_id": zod.number().nullish(),
   "department_name": zod.string().nullish(),
   "signature_image": zod.string().nullish(),
